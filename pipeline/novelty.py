@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+import requests
 
 from pipeline.sources import get
 
@@ -140,61 +141,93 @@ def check(table: pd.DataFrame, tic: int, ra, dec, period: float) -> Novelty:
     return Novelty(status, sorted(set(matches)), sorted(set(others)))
 
 
-def _simbad(c, u):
-    from astroquery.simbad import Simbad
-    s = Simbad()
-    s.TIMEOUT = 45
-    s.add_votable_fields("otype")
-    res = s.query_region(c, radius=PIXEL_ARCSEC * u.arcsec)
-    if res is None:
-        return []
-    col = next(k for k in res.colnames if k.lower() == "otype")
-    types = {str(t) for t in res[col]}
-    bad = {t for t in types if t.startswith(("EB", "SB", "El*", "RR", "Ce", "dS", "Pu", "BY", "Ro", "V*"))}
-    return [f"SIMBAD: variable/binary types nearby: {', '.join(sorted(bad))}"] if bad else []
+VIZIER = ("https://vizier.cds.unistra.fr", "https://vizier.cfa.harvard.edu")
+SIMBAD_TAP = ("https://simbad.cds.unistra.fr", "https://simbad.harvard.edu")
+
+
+def _vizier(catalog, ra, dec, radius_arcsec, cols):
+    """Rows from a VizieR catalogue near a position, trying each mirror (the
+    Strasbourg site is sometimes down; Harvard mirrors it)."""
+    last = None
+    for host in VIZIER:
+        url = (f"{host}/viz-bin/asu-tsv?-source={catalog}&-c={ra:.6f}%20{dec:+.6f}"
+               f"&-c.rs={radius_arcsec}&-out={','.join(cols)}&-out.max=50")
+        try:
+            r = requests.get(url, timeout=90)
+            r.raise_for_status()
+        except requests.RequestException as e:
+            last = e
+            continue
+        if r.text.lstrip().startswith("<"):          # an HTML error/maintenance page
+            last = RuntimeError(f"VizieR at {host} unavailable")
+            continue
+        lines = [ln for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
+        if not lines:                                  # valid reply, no objects there
+            return []
+        if lines[0].split("\t")[0].strip() != cols[0]:
+            last = RuntimeError(f"unexpected VizieR reply from {host}")
+            continue
+        # header, units line, dashes line, then data
+        return [dict(zip(cols, (x.strip() for x in ln.split("\t")))) for ln in lines[3:]]
+    raise last
+
+
+def _simbad(ra, dec):
+    q = (f"SELECT main_id, otype FROM basic WHERE CONTAINS(POINT('ICRS', ra, dec), "
+         f"CIRCLE('ICRS', {ra}, {dec}, {PIXEL_ARCSEC / 3600}))=1")
+    last = None
+    for host in SIMBAD_TAP:
+        try:
+            r = requests.post(f"{host}/simbad/sim-tap/sync", timeout=90,
+                              data={"request": "doQuery", "lang": "adql", "format": "csv",
+                                    "query": q})
+            r.raise_for_status()
+            if not r.text.startswith("main_id"):
+                raise RuntimeError(f"unexpected SIMBAD reply from {host}")
+            d = pd.read_csv(io.StringIO(r.text))
+            break
+        except Exception as e:
+            last = e
+    else:
+        raise last
+    bad = sorted({str(t) for t in d["otype"]
+                  if str(t).startswith(("EB", "SB", "El*", "RR", "Ce", "dS", "Pu", "BY", "Ro", "V*"))})
+    return [f"SIMBAD: variable/binary types nearby: {', '.join(bad)}"] if bad else []
 
 
 def _gaia(ra, dec):
-    from astroquery.gaia import Gaia
-    q = (f"SELECT g.source_id, g.ruwe, e.source_id AS eb FROM gaiadr3.gaia_source AS g "
-         f"LEFT JOIN gaiadr3.vari_eclipsing_binary AS e ON e.source_id = g.source_id "
-         f"WHERE 1=CONTAINS(POINT('ICRS', g.ra, g.dec), CIRCLE('ICRS', {ra}, {dec}, "
-         f"{PIXEL_ARCSEC / 3600}))")
-    res = Gaia.launch_job(q).get_results()
     out = []
-    if len(res):
-        if np.any(~np.ma.getmaskarray(res["eb"])):
-            out.append("Gaia DR3: an eclipsing binary within one TESS pixel")
-        ruwe = np.ma.filled(np.ma.asarray(res["ruwe"], dtype=float), np.nan)
-        if np.isfinite(ruwe).any() and np.nanmax(ruwe) > 1.4:
-            out.append(f"Gaia DR3: RUWE {np.nanmax(ruwe):.1f} (>1.4 suggests an unresolved binary)")
+    ebs = _vizier("I/358/veb", ra, dec, PIXEL_ARCSEC, ["Source"])
+    if ebs:
+        out.append(f"Gaia DR3: {len(ebs)} eclipsing binary(ies) within one TESS pixel")
+    stars = _vizier("I/355/gaiadr3", ra, dec, PIXEL_ARCSEC, ["Source", "RUWE"])
+    ruwe = [float(x["RUWE"]) for x in stars if x.get("RUWE")]
+    if ruwe and max(ruwe) > 1.4:
+        out.append(f"Gaia DR3: RUWE {max(ruwe):.1f} within one pixel (>1.4 suggests an unresolved binary)")
     return out
 
 
-def _vsx(c, u):
-    from astroquery.vizier import Vizier
-    v = Vizier(columns=["Name", "Type", "Period"])
-    v.TIMEOUT = 45
-    res = v.query_region(c, radius=PIXEL_ARCSEC * u.arcsec, catalog="B/vsx/vsx")
-    if len(res) and len(res[0]):
-        items = [f"{r['Name']} ({r['Type']})" for r in res[0]]
+def _vsx(ra, dec):
+    rows = _vizier("B/vsx/vsx", ra, dec, PIXEL_ARCSEC, ["Name", "Type", "Period"])
+    # "EP" = a star listed only because a known planet transits it
+    rows = [r for r in rows if r.get("Type", "").strip().upper() not in ("EP", "EP:")]
+    if rows:
+        items = [f"{r['Name']} ({r['Type']}{', P=' + r['Period'] + ' d' if r.get('Period') else ''})"
+                 for r in rows]
         return ["VSX: known variable(s) nearby: " + ", ".join(items[:3])]
     return []
 
 
-def deep_checks(nov: Novelty, ra, dec, timeout: float = 60) -> Novelty:
+def deep_checks(nov: Novelty, ra, dec, timeout: float = 240) -> Novelty:
     """Live lookups for shortlisted candidates: SIMBAD, Gaia DR3, VSX. Each has
     a hard timeout; a service that fails or hangs is reported as unchecked."""
     if ra is None or dec is None:
         nov.unchecked += ["SIMBAD", "Gaia DR3", "VSX"]
         return nov
-    import astropy.units as u
-    from astropy.coordinates import SkyCoord
-    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FTimeout
-    c = SkyCoord(ra * u.deg, dec * u.deg)
+    from concurrent.futures import TimeoutError as FTimeout
     ex = ThreadPoolExecutor(3)
-    jobs = {"SIMBAD": ex.submit(_simbad, c, u), "Gaia DR3": ex.submit(_gaia, ra, dec),
-            "VSX": ex.submit(_vsx, c, u)}
+    jobs = {"SIMBAD": ex.submit(_simbad, ra, dec), "Gaia DR3": ex.submit(_gaia, ra, dec),
+            "VSX": ex.submit(_vsx, ra, dec)}
     for name, fut in jobs.items():
         try:
             nov.flags += fut.result(timeout=timeout)

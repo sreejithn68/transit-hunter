@@ -119,6 +119,26 @@ def max_duration(period, star: Star, depth: float) -> float | None:
     return float(period / np.pi * np.arcsin(x))
 
 
+TESS_ORBIT = 13.7   # days
+
+
+def gap_fraction(time, r: TransitResult, gap=0.5, within=1.0):
+    """Fraction of observed transits that fall within `within` days of a data
+    gap longer than `gap` days (or the very start/end of the data)."""
+    time = np.sort(np.asarray(time, dtype=float))
+    if time.size < 10:
+        return None
+    i = np.where(np.diff(time) > gap)[0]
+    edges = np.concatenate([[time[0]], time[i], time[i + 1], [time[-1]]])
+    epochs = np.arange(np.ceil((time[0] - r.t0) / r.period), np.floor((time[-1] - r.t0) / r.period) + 1)
+    mids = r.t0 + epochs * r.period
+    seen = [m for m in mids if np.any(np.abs(time - m) < 0.5 * r.duration)]
+    if not seen:
+        return None
+    hits = sum(np.min(np.abs(edges - m)) < within for m in seen)
+    return hits / len(seen)
+
+
 def per_transit_depths(time, flux, r: TransitResult):
     """Depth of each individual transit: (epoch numbers, depths)."""
     epoch = np.round((time - r.t0) / r.period)
@@ -329,7 +349,24 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
                 "A second dip train repeats on the same period — two eclipses per orbit "
                 "means two stars eclipsing each other, not a planet."))
 
-    # 10. Centroid shift (needs pixel-centroid time series) --------------------
+    # 10. Spacecraft systematics ---------------------------------------------
+    # TESS orbits Earth every ~13.7 d and stops at each perigee to send data
+    # home; fake dips cluster at periods tied to that orbit and beside data gaps.
+    near = [k for k in (0.5, 1, 2, 3) if abs(r.period - k * TESS_ORBIT) / (k * TESS_ORBIT) < 0.04]
+    if near:
+        checks.append(Check(
+            "Period near TESS orbit", WARN,
+            f"{r.period:.2f} d ≈ {near[0]:g} × {TESS_ORBIT} d",
+            "The period matches the spacecraft's own orbit, a common source of fake "
+            "dips. Check the dips aren't all at the start or end of an orbit."))
+    frac = gap_fraction(time, r)
+    if frac is not None and frac >= 0.5:
+        checks.append(Check(
+            "Dips beside data gaps", WARN, f"{frac*100:.0f}% of transits",
+            "Most dips sit within a day of a break in the data, where the camera is "
+            "still settling. They may be instrumental."))
+
+    # 11. Centroid shift (needs pixel-centroid time series) --------------------
     if centroids is not None:
         res = centroid_shift(*centroids, r)
         if res is None:
