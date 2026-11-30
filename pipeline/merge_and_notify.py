@@ -131,6 +131,12 @@ def main():
             f"**{s['clean_candidates']} clean**.")
     if failed:
         head += f"\n⚠️ Catalogs unavailable: {', '.join(failed)} — treat novelty as unconfirmed."
+    if len(cands):
+        unc = cands["unchecked"].fillna("").astype(str)
+        if (unc != "").any():
+            svc = sorted({x.split(" (")[0] for u in unc for x in u.split(" | ") if x})
+            head += (f"\n⚠️ Live lookups that did not answer for {(unc != '').sum()} candidate(s): "
+                     f"{', '.join(svc)} — recheck before trusting 'clean'.")
     if len(cands) == 0:
         notify(topic, f"Sector {a.sector}: nothing new", head, priority="low", tags="telescope",
                out=a.out)
