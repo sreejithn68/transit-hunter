@@ -1,7 +1,7 @@
 # 🪐 Sector 108: 9 clean candidate(s)
 
 Searched 10,798 stars (24 failed). 231 strong planet-like signals; 37 not in any catalog; **9 clean**.
-⚠️ Live lookups that did not answer for 37 candidate(s): SIMBAD — recheck before trusting 'clean'.
+All live lookups (SIMBAD, Gaia DR3, VSX) answered for all 37 candidates (SIMBAD rechecked 1 Dec).
 Re-scored after the lookup and TESS-orbit fixes (commit f543d38).
 
 • **TIC 246930276** P=14.741 d, 530 ppm, 9.6 R⊕, SNR 13, 4.0 transits — uncatalogued
