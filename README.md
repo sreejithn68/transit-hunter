@@ -72,7 +72,37 @@ ever flagged, the **NASA Exoplanet Archive** confirmed planets, and
 (eclipsing binaries, RUWE) and **AAVSO VSX** lookups. A lookup that fails is
 reported as *unchecked* — nothing is ever called new because a service was down.
 
-### 5. Triage
+### 5. Judge (learned score) — `judge.py`, `pipeline/train_judge.py`
+The checks above use hand-set thresholds. The **Judge** learns instead: every
+vetting run records the raw numbers behind each check (odd/even difference,
+V-shape, secondary-eclipse depth, image shift, …), and a gradient-boosted
+decision-tree model (scikit-learn) learns how much each one matters from signals
+whose answer is known:
+
+- **planets** — TOIs the TESS follow-up working group dispositioned CP/KP, and
+  NASA-confirmed planets;
+- **impostors** — TOIs dispositioned FP (false positive) / FA (false alarm);
+- **your verdicts** — "🪐 Real planet" / "🌗 Impostor" buttons in the app
+  (they override the catalogue label for that signal).
+
+One star in four (fixed by a hash of its TIC ID) is **never trained on**; the
+model is graded only on those. Each week, after the sector search, it re-learns
+from everything so far and the new model **replaces the old one only if it ranks
+planets above impostors better on those unseen stars** (`models/history.csv`
+logs every attempt, `models/judge_report.json` the current model's scores and
+most important inputs). The score (0–100%) appears beside the checks in the app,
+the Sector Feed and the digest; it **never overrides a failed check**, and it
+can't spot impostors that only telescope follow-up can expose.
+
+The first training set comes from `.github/workflows/judge.yml`: a one-off run
+that searches every settled TOI (≈2,800 signals) with the same code.
+
+To save verdicts from the hosted app, add two Streamlit secrets: `GITHUB_TOKEN`
+(fine-grained token, *Contents: read & write* on this repo only) and
+`FEEDBACK_KEY` (a passcode you type before saving). Running locally, verdicts go
+to `feedback/verdicts.csv` — commit it.
+
+### 6. Triage
 Signal strength + vetting + catalogue status become a plain recommendation, with
 a session log and CSV export in the app.
 
@@ -92,6 +122,8 @@ backfill):
    known; run live binary/variable lookups; write
    `results/sN/{summary.json, candidates.csv, digest.md, all_signals.csv.gz}`.
    A candidate is **clean** only with no binary flags *and* no vetting warnings.
+   Each gets a Judge score, then the Judge retrains (see above).
+   `python -m pipeline.recheck results/sN` reruns any live lookup that failed.
 4. **Report** — a Claude cloud scheduled task reads the newest results every
    Monday 10:00 UTC and writes a plain-English digest you can read in the Claude
    app. (Optional: set a `NTFY_TOPIC` secret for phone pushes via ntfy.sh.)
@@ -111,9 +143,9 @@ python -m pipeline.run_sector --sector 108 --shard 0 --nshards 500 --index index
 
 ## How well does it work?
 
-**Unit tests** (`pytest -q`, 31 tests): synthetic injection–recovery (single
+**Unit tests** (`pytest -q`, 36 tests): synthetic injection–recovery (single
 and multi-planet, long baselines, glitches, long periods), every vetting check,
-catalogue matching.
+catalogue matching, Judge training/publishing rules.
 
 **Real-data benchmark** (`python validation/validate.py --n 25`): 75 real TESS
 stars, 2 sectors each.
@@ -156,8 +188,8 @@ Then open the local URL it prints (usually http://localhost:8501).
   anywhere?" gate across 5 catalogues + 3 live services, weekly digest.
 - **v5 — Share** — a shared community repository so multiple people can contribute
   and browse detections (needs a storage backend).
-- **v6 — Judge** — an ML classifier trained on labelled candidates to score
-  planet-vs-false-positive automatically.
+- **v6 — Judge** ✅ learned planet-vs-impostor score from settled TOIs + your
+  verdicts, retrained weekly, published only when it beats the previous model.
 - **v7 — Reach** — push toward secondary signals (candidate exomoons).
 
 Built by Sree. Detection by Box Least Squares; data courtesy of NASA / MAST.

@@ -62,6 +62,9 @@ class VetReport:
     verdict: str
     radius_earth: float | None = None          # implied planet radius
     notes: list[str] = field(default_factory=list)
+    # The raw numbers behind each check (NaN = not measurable). These, not the
+    # pass/warn/fail labels, are what the Judge learns from (see judge.py).
+    features: dict = field(default_factory=dict)
 
     @property
     def n_fail(self):
@@ -119,7 +122,13 @@ def max_duration(period, star: Star, depth: float) -> float | None:
     return float(period / np.pi * np.arcsin(x))
 
 
-TESS_ORBIT = 13.7   # days
+TESS_ORBIT = 13.7
+
+# Numbers each vetting run records for the Judge (judge.py).
+FEATURES = ("odd_even_sigma", "odd_even_rel", "secondary_snr", "secondary_ratio",
+            "harmonic_dll", "half_depth_ratio", "ingress_frac", "rp_rjup", "duration_ratio",
+            "twin_ratio", "orbit_offset", "gap_frac", "centroid_offset", "centroid_sigma",
+            "contamination", "n_fail", "n_warn")   # days
 
 
 def gap_fraction(time, r: TransitResult, gap=0.5, within=1.0):
@@ -216,6 +225,8 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
     model = BoxLeastSquares(time, flux, np.full(time.size, sigma))
     st = model.compute_stats(r.period, r.duration, r.t0)
     checks: list[Check] = []
+    nan = float("nan")
+    feat = {k: nan for k in FEATURES}
 
     # 1. Odd vs even transit depths -------------------------------------------
     (d_odd, e_odd), (d_even, e_even) = st["depth_odd"], st["depth_even"]
@@ -231,6 +242,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
     # Needs to be both significant AND sizeable: at very high SNR, a few-percent
     # difference from systematics becomes "significant" without meaning anything.
     status = FAIL if (s > 4 and rel > 0.15) else WARN if (s > 3 and rel > 0.05) else PASS
+    feat.update(odd_even_sigma=float(s), odd_even_rel=float(rel))
     checks.append(Check(
         "Odd/even depths", status,
         f"{d_odd*1e6:.0f} vs {d_even*1e6:.0f} ppm ({s:.1f}σ, {rel*100:.0f}% apart)",
@@ -242,6 +254,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
     d_sec, e_sec = st["depth_phased"]
     s_sec = d_sec / e_sec if e_sec > 0 else 0.0
     ratio = d_sec / r.depth if r.depth > 0 else 0.0
+    feat.update(secondary_snr=float(s_sec), secondary_ratio=float(ratio))
     if s_sec > 3 and ratio > 0.1:
         status, txt = FAIL, ("A second, sizeable dip appears half an orbit after each "
                              "transit — the companion is self-luminous, so likely a star.")
@@ -255,6 +268,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
 
     # 3. Transit vs smooth wave ------------------------------------------------
     dll = float(st["harmonic_delta_log_likelihood"])
+    feat["harmonic_dll"] = dll
     status = FAIL if dll > 0 else PASS
     checks.append(Check(
         "Transit vs. stellar wave", status, f"Δlog L = {dll:.1f}",
@@ -264,6 +278,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
 
     # 4. Period alias -----------------------------------------------------------
     d_half, e_half = st["depth_half"]
+    feat["half_depth_ratio"] = float(d_half / r.depth) if r.depth > 0 else nan
     alias = e_half > 0 and d_half / e_half > 3 and abs(d_half - r.depth) < 2 * np.hypot(e_half, r.depth_err)
     checks.append(Check(
         "Half-period alias", WARN if alias else PASS,
@@ -278,6 +293,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
         checks.append(Check("Dip shape (U vs V)", NA, "—", "Too few in-transit points to judge shape."))
     else:
         T, fr, _ = fit
+        feat["ingress_frac"] = float(fr)
         v_like = fr >= 0.4
         checks.append(Check(
             "Dip shape (U vs V)", WARN if v_like else PASS,
@@ -302,6 +318,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
         rp_rsun = np.sqrt(max(r.depth, 0)) * star.radius
         radius_earth = float(rp_rsun * R_EARTH_PER_R_SUN)
         rp_rjup = rp_rsun * R_JUP_PER_R_SUN
+        feat["rp_rjup"] = float(rp_rjup)
         status = FAIL if rp_rjup > 2.0 else WARN if rp_rjup > 1.5 else PASS
         checks.append(Check(
             "Implied size", status, f"{radius_earth:.1f} R⊕ ({rp_rjup:.2f} R♃)",
@@ -313,6 +330,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
         if tmax:
             dur = fit[0] if fit else r.duration
             ratio = dur / tmax
+            feat["duration_ratio"] = float(ratio)
             status = FAIL if ratio > 2.0 else WARN if ratio > 1.4 else PASS
             checks.append(Check(
                 "Duration vs. star size", status,
@@ -335,6 +353,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
         o = twins[0]
         off = ((o.t0 - r.t0) / r.period) % 1.0
         ratio = min(o.depth, r.depth) / max(o.depth, r.depth, 1e-9)
+        feat["twin_ratio"] = float(ratio)
         if r.depth >= o.depth and ratio < 0.1:
             # A tiny second dip can be a hot planet passing BEHIND its star.
             checks.append(Check(
@@ -352,6 +371,8 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
     # 10. Spacecraft systematics ---------------------------------------------
     # TESS orbits Earth every ~13.7 d and stops at each perigee to send data
     # home; fake dips cluster at periods tied to that orbit and beside data gaps.
+    feat["orbit_offset"] = float(min(abs(r.period - k * TESS_ORBIT) / (k * TESS_ORBIT)
+                                     for k in (0.5, 1, 2, 3)))
     near = [k for k in (0.5, 1, 2, 3) if abs(r.period - k * TESS_ORBIT) / (k * TESS_ORBIT) < 0.04]
     if near:
         checks.append(Check(
@@ -360,6 +381,8 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
             "The period matches the spacecraft's own orbit, a common source of fake "
             "dips. Check the dips aren't all at the start or end of an orbit."))
     frac = gap_fraction(time, r)
+    if frac is not None:
+        feat["gap_frac"] = float(frac)
     if frac is not None and frac >= 0.5:
         checks.append(Check(
             "Dips beside data gaps", WARN, f"{frac*100:.0f}% of transits",
@@ -385,6 +408,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
                                     "Centroid data unreliable for this star."))
                 offset = None
         if res is not None and offset is not None:
+            feat.update(centroid_offset=float(offset), centroid_sigma=float(sig))
             status = (FAIL if sig > 5 and offset > 1.0 else
                       WARN if sig > 3 and offset > 0.5 else PASS)
             checks.append(Check(
@@ -397,6 +421,7 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
 
     if star.contamination is not None:
         c = star.contamination
+        feat["contamination"] = float(c)
         status = FAIL if c > 1.0 else WARN if c > 0.2 else PASS
         checks.append(Check(
             "Light from neighbours", status, f"{c*100:.0f}% of target flux",
@@ -407,4 +432,5 @@ def vet(time, flux, r: TransitResult, star: Star | None = None,
     n_fail = sum(c.status == FAIL for c in checks)
     n_warn = sum(c.status == WARN for c in checks)
     verdict = VERDICT_FP if n_fail else VERDICT_SUSPICIOUS if n_warn >= 2 else VERDICT_PLANET
-    return VetReport(checks, verdict, radius_earth)
+    feat.update(n_fail=n_fail, n_warn=n_warn)
+    return VetReport(checks, verdict, radius_earth, features=feat)

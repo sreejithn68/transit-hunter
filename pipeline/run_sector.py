@@ -53,7 +53,8 @@ def analyse_star(tic: int, urls: list[str], sector: int) -> list[dict]:
                      "strength": s.strength, "vetting": rep.verdict,
                      "radius_earth": rep.radius_earth,
                      "flags": "; ".join(f"{c.status}:{c.name} [{c.value}]" for c in rep.checks
-                                        if c.status in ("warn", "fail"))})
+                                        if c.status in ("warn", "fail")),
+                     **{f"f_{k}": v for k, v in rep.features.items()}})
     return rows
 
 
@@ -68,33 +69,41 @@ def main():
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 2)
     ap.add_argument("--limit", type=int, default=0, help="only N stars (testing)")
     ap.add_argument("--deadline-min", type=float, default=330)
+    ap.add_argument("--tics", help="CSV with a 'tic' column: search these stars instead of a "
+                                   "sector's targets (each at its newest sector <= --sector); "
+                                   "used to build the Judge's training set")
     a = ap.parse_args()
 
     t_start = time.time()
     ix = pd.read_csv(a.index)
     ix = ix[ix.sector <= a.sector]
-    tics = np.sort(ix.loc[ix.sector == a.sector, "tic"].unique())[a.shard::a.nshards]
+    if a.tics:
+        wanted = set(pd.read_csv(a.tics).tic.astype(int))
+        tics = np.sort(ix.loc[ix.tic.isin(wanted), "tic"].unique())[a.shard::a.nshards]
+    else:
+        tics = np.sort(ix.loc[ix.sector == a.sector, "tic"].unique())[a.shard::a.nshards]
     if a.limit:
         tics = tics[:a.limit]
     groups = {tic: g.sort_values("sector") for tic, g in ix[ix.tic.isin(tics)].groupby("tic")}
+    target = {tic: (int(g.sector.max()) if a.tics else a.sector) for tic, g in groups.items()}
 
     def urls_for(tic):
-        g = groups[tic]
+        g, sec = groups[tic], target[tic]
         # Only sectors within ~a year of the target (14 sectors ≈ 380 days): longer
         # baselines would need period grids too large to search properly.
-        prior = g[(g.sector < a.sector) & (g.sector >= a.sector - 14)].tail(a.max_sectors - 1)
-        return list(prior.url) + list(g[g.sector == a.sector].url)
+        prior = g[(g.sector < sec) & (g.sector >= sec - 14)].tail(a.max_sectors - 1)
+        return list(prior.url) + list(g[g.sector == sec].url)
 
     print(f"sector {a.sector} shard {a.shard}/{a.nshards}: {len(tics)} stars", flush=True)
     rows, done = [], 0
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with ProcessPoolExecutor(a.workers) as ex:
-        futs = {ex.submit(analyse_star, int(t), urls_for(t), a.sector): t for t in tics}
+        futs = {ex.submit(analyse_star, int(t), urls_for(t), target[t]): t for t in tics}
         for fut in as_completed(futs):
             try:
                 rows.extend(fut.result())
             except Exception as e:
-                rows.append({"tic": int(futs[fut]), "sector": a.sector, "status": "error",
+                rows.append({"tic": int(futs[fut]), "sector": target[futs[fut]], "status": "error",
                              "error": str(e)[:200]})
             done += 1
             if done % 25 == 0:

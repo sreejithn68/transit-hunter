@@ -95,13 +95,16 @@ jobs:
         run: >
           python -m pipeline.merge_and_notify --sector ${{ needs.plan.outputs.sector }}
           --shards shards --out results/s${{ needs.plan.outputs.sector }}
+      - name: Retrain the Judge (published only if it does better on unseen stars)
+        continue-on-error: true
+        run: python -m pipeline.train_judge
       - name: Commit results
         run: |
           echo "${{ needs.plan.outputs.sector }}" >> results/processed.txt
           sort -nu results/processed.txt -o results/processed.txt
           git config user.name "transit-hunter-bot"
           git config user.email "transit-hunter-bot@users.noreply.github.com"
-          git add results
+          git add results models
           git commit -m "Sector ${{ needs.plan.outputs.sector }} search results" || exit 0
           git pull --rebase
           git push

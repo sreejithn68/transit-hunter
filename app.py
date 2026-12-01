@@ -19,6 +19,8 @@ import streamlit as st
 
 import catalog
 import detection
+import feedback
+import judge
 import lightcurves
 import vetting
 
@@ -110,6 +112,18 @@ def cached_search(time, flux, min_period, max_period, method, max_planets):
     return detection.search(time, flux, min_period=min_period,
                             max_period=max_period or None, method=method,
                             max_planets=max_planets)
+
+
+@st.cache_resource(show_spinner=False, ttl=6 * 3600)
+def cached_judge():
+    return judge.load()
+
+
+def secret(name):
+    try:
+        return st.secrets.get(name)
+    except Exception:          # no secrets file (running locally)
+        return None
 
 
 @st.cache_data(show_spinner=False, ttl=24 * 3600)
@@ -298,6 +312,21 @@ if last:
                                     "Value": c.value, "What it means": c.explanation}
                                    for c in rep.checks]))
 
+            # Learned score (v6 Judge)
+            jdg = cached_judge()
+            if jdg is not None:
+                row = judge.inputs_from(s, rep, data.star, n_sectors=data.n_segments)
+                p = float(jdg.score([row])[0])
+                st.markdown(f"**🧑‍⚖️ Judge (learned score): {p * 100:.0f}% planet-like** — "
+                            f"{judge.describe(p)}.")
+                tess = "TESS" in data.label or str(last["target"]).upper().startswith(("TIC", "TOI"))
+                st.caption(
+                    "A second opinion learned from past signals whose answer is known "
+                    f"(NASA follow-up and your verdicts); {jdg.summary}. It sits beside the "
+                    "checks above and never overrides a failed one."
+                    + ("" if tess else " It learned from TESS data only — treat it as rough "
+                       "for Kepler/K2."))
+
             # Catalog
             st.markdown("**Is this already known?**")
             if cat.status == catalog.STATUS_KNOWN_MATCH:
@@ -347,6 +376,35 @@ if last:
                     "recommended": "save" if cat.recommend_save else "ignore",
                 })
                 st.success("Saved. Scroll to **My detection log** below.")
+
+            # Your verdict → teaches the Judge
+            with st.expander("🧑‍⚖️ Teach the Judge: what do you think this is?"):
+                st.caption("Only answer when you're fairly sure (e.g. after checking ExoFOP "
+                           "or the folded plots). Your verdict becomes a training example "
+                           "at the next weekly retrain.")
+                token, key = secret("GITHUB_TOKEN"), secret("FEEDBACK_KEY")
+                code = (st.text_input("Passcode", type="password", key=f"code_{k}")
+                        if token and key else None)
+                c1, c2 = st.columns(2)
+                choice = None
+                if c1.button("🪐 Real planet", key=f"vp_{k}"):
+                    choice = "planet"
+                if c2.button("🌗 Impostor (binary, noise…)", key=f"vi_{k}"):
+                    choice = "impostor"
+                if choice:
+                    if token and key and code != key:
+                        st.error("Wrong passcode — verdict not saved.")
+                    else:
+                        row = {"given_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                               "tic": data.tic, "verdict": choice,
+                               "target": last["target"], "sector": 0, "status": "ok",
+                               "vetting": rep.verdict,
+                               **judge.inputs_from(s, rep, data.star, n_sectors=data.n_segments)}
+                        try:
+                            where = feedback.save(row, token if (token and key) else None)
+                            st.success(f"Thanks — {where}.")
+                        except Exception as e:
+                            st.error(f"Couldn't save the verdict: {e}")
 
     with st.expander("📖 Glossary — every technical word, in plain English"):
         st.markdown(

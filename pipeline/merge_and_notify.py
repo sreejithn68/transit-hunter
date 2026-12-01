@@ -24,6 +24,7 @@ import pandas as pd
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import judge  # noqa: E402
 from pipeline.novelty import check, deep_checks, load_catalogs  # noqa: E402
 
 EXOFOP = "https://exofop.ipac.caltech.edu/tess/target.php?id={}"
@@ -100,7 +101,12 @@ def main():
         "binary_flags": " | ".join(nov.flags),
         "unchecked": " | ".join(nov.unchecked + failed),
         "exofop": EXOFOP.format(int(r.tic)),
+        **{k: getattr(r, k, np.nan) for k in judge.INPUTS if k not in ("period", "snr", "sde")},
     } for r, nov in rows])
+    j = judge.load()
+    if len(cands) and j is not None:
+        # learned score, shown beside the checks; it never removes or adds a candidate
+        cands.insert(cands.columns.get_loc("novelty"), "judge_score", j.score(cands).round(3))
     if len(cands):
         # "clean" = no binary/variable evidence AND no vetting warnings at all.
         # On real data most impostors that pass vetting still carry a warning
@@ -147,8 +153,10 @@ def main():
         why = c.binary_flags or "; ".join(x.split(" [")[0] for x in str(c.flags).split("; ")
                                           if x.startswith("warn:"))
         flag = "" if c.clean else " ⚠️ " + why[:80]
+        js = (f", Judge {c.judge_score * 100:.0f}%"
+              if "judge_score" in cands and pd.notna(c.judge_score) else "")
         lines.append(f"• **TIC {int(c.tic)}** P={c.period:.3f} d, {c.depth_ppm:.0f} ppm, {rp}, "
-                     f"SNR {c.snr:.0f}, {c.n_transits} transits — {c.novelty}{flag}")
+                     f"SNR {c.snr:.0f}, {c.n_transits:.0f} transits{js} — {c.novelty}{flag}")
     best = cands.iloc[0]
     prio = "high" if s["clean_candidates"] else "default"
     notify(topic, f"🪐 Sector {a.sector}: {s['clean_candidates']} clean candidate(s)",

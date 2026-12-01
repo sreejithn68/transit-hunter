@@ -1,0 +1,101 @@
+name: Judge training set
+
+# One-off (re-run occasionally): search every TOI whose fate is settled
+# (confirmed planet or proven false positive) with the same detection + vetting
+# code, so the Judge has thousands of labelled examples from day one.
+# The weekly sector run then keeps adding examples and retraining.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: judge-train
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+      - run: pip install -r pipeline/requirements.txt
+      - name: Settled TOIs + light-curve index
+        run: |
+          python -m pipeline.train_judge --write-targets targets.csv
+          LATEST=$(python -c "from pipeline.sources import available_sectors as a; print(max(a()))")
+          python pipeline/build_index.py --sector $LATEST --out index.csv.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: judge-inputs
+          path: |
+            targets.csv
+            index.csv.gz
+          retention-days: 3
+
+  search:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+      - run: pip install -r pipeline/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: judge-inputs
+      - name: Search shard of settled TOIs
+        run: >
+          python -m pipeline.run_sector --sector 9999 --tics targets.csv
+          --shard ${{ matrix.shard }} --nshards 20 --index index.csv.gz
+          --out toi_${{ matrix.shard }}.csv --deadline-min 320
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toi-${{ matrix.shard }}
+          path: toi_${{ matrix.shard }}.csv
+          retention-days: 7
+
+  train:
+    needs: search
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+      - run: pip install -r pipeline/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: toi-*
+          path: toi
+          merge-multiple: true
+      - name: Combine and train
+        run: |
+          mkdir -p training
+          python -c "import glob, pandas as pd; pd.concat([pd.read_csv(f) for f in glob.glob('toi/*.csv')], ignore_index=True).to_csv('training/toi_signals.csv.gz', index=False)"
+          python -m pipeline.train_judge
+      - name: Commit
+        run: |
+          git config user.name "transit-hunter-bot"
+          git config user.email "transit-hunter-bot@users.noreply.github.com"
+          git add training models
+          git commit -m "Judge: training set from settled TOIs + retrain" || exit 0
+          for i in 1 2 3; do git pull --rebase && git push && break; sleep 10; done

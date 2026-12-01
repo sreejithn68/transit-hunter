@@ -47,8 +47,9 @@ for d in dirs:
             st.caption("Nothing new this sector.")
             continue
         c["Analyse"] = c.tic.map(lambda t: "/?" + urllib.parse.urlencode({"target": f"TIC {int(t)}"}))
-        show = c[["tic", "period", "depth_ppm", "radius_earth", "snr", "n_transits", "novelty",
-                  "binary_flags", "unchecked", "exofop", "Analyse"]]
+        cols = ["tic", "period", "depth_ppm", "radius_earth", "snr", "n_transits",
+                "judge_score", "novelty", "binary_flags", "unchecked", "exofop", "Analyse"]
+        show = c[[x for x in cols if x in c]]
         st.dataframe(
             show, width="stretch", hide_index=True,
             column_config={
@@ -58,6 +59,9 @@ for d in dirs:
                 "radius_earth": st.column_config.NumberColumn("Size (R⊕)", format="%.1f"),
                 "snr": st.column_config.NumberColumn("SNR", format="%.1f"),
                 "n_transits": "Transits",
+                "judge_score": st.column_config.ProgressColumn(
+                    "Judge", help="Learned planet-like score (0–100%), beside the checks",
+                    min_value=0, max_value=1, format="percent"),
                 "novelty": "Novelty",
                 "binary_flags": "Binary / variable evidence",
                 "unchecked": "Not checked",
