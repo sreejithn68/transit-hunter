@@ -50,6 +50,33 @@ def notify(topic: str | None, title: str, body: str, priority: str = "default",
     r.raise_for_status()
 
 
+def mark_clean(cands: pd.DataFrame) -> pd.DataFrame:
+    """clean = no binary/variable evidence AND no vetting warnings at all. On real
+    data most impostors that pass vetting still carry a warning (usually a
+    V-shaped dip), so warned candidates are listed but not called clean.
+    Sorted clean first, then by Judge score (if any), then SNR."""
+    warned = cands["flags"].fillna("").astype(str).str.contains("warn:")
+    cands["clean"] = (cands.binary_flags.fillna("") == "") & ~warned
+    keys = ["clean"] + (["judge_score"] if "judge_score" in cands else []) + ["snr"]
+    return cands.sort_values(keys, ascending=False, na_position="last")
+
+
+def lead_lines(cands: pd.DataFrame, n: int = 5) -> list[str]:
+    """Digest bullet lines for the top n candidates."""
+    lines = []
+    for c in cands.head(n).itertuples():
+        rp = f"{c.radius_earth:.1f} R⊕" if pd.notna(c.radius_earth) else "size ?"
+        bf = c.binary_flags if isinstance(c.binary_flags, str) else ""
+        why = bf or "; ".join(x.split(" [")[0] for x in str(c.flags).split("; ")
+                              if x.startswith("warn:"))
+        flag = "" if c.clean else " ⚠️ " + why[:80]
+        js = (f", Judge {c.judge_score * 100:.0f}%"
+              if "judge_score" in cands and pd.notna(c.judge_score) else "")
+        lines.append(f"• **TIC {int(c.tic)}** P={c.period:.3f} d, {c.depth_ppm:.0f} ppm, {rp}, "
+                     f"SNR {c.snr:.0f}, {c.n_transits:.0f} transits{js} — {c.novelty}{flag}")
+    return lines
+
+
 def shortlist(df: pd.DataFrame) -> pd.DataFrame:
     ok = df[df.get("status", "ok") == "ok"] if "status" in df else df
     if "strength" not in ok:
@@ -108,13 +135,7 @@ def main():
         # learned score, shown beside the checks; it never removes or adds a candidate
         cands.insert(cands.columns.get_loc("novelty"), "judge_score", j.score(cands).round(3))
     if len(cands):
-        # "clean" = no binary/variable evidence AND no vetting warnings at all.
-        # On real data most impostors that pass vetting still carry a warning
-        # (usually a V-shaped dip), so warned candidates are listed but don't
-        # trigger a high-priority alert.
-        warned = cands["flags"].fillna("").astype(str).str.contains("warn:")
-        cands["clean"] = (cands.binary_flags == "") & ~warned
-        cands = cands.sort_values(["clean", "novelty", "snr"], ascending=[False, False, False])
+        cands = mark_clean(cands)
     cands.to_csv(os.path.join(a.out, "candidates.csv"), index=False)
 
     summary = {
@@ -147,16 +168,7 @@ def main():
         notify(topic, f"Sector {a.sector}: nothing new", head, priority="low", tags="telescope",
                out=a.out)
         return
-    lines = []
-    for c in cands.head(5).itertuples():
-        rp = f"{c.radius_earth:.1f} R⊕" if pd.notna(c.radius_earth) else "size ?"
-        why = c.binary_flags or "; ".join(x.split(" [")[0] for x in str(c.flags).split("; ")
-                                          if x.startswith("warn:"))
-        flag = "" if c.clean else " ⚠️ " + why[:80]
-        js = (f", Judge {c.judge_score * 100:.0f}%"
-              if "judge_score" in cands and pd.notna(c.judge_score) else "")
-        lines.append(f"• **TIC {int(c.tic)}** P={c.period:.3f} d, {c.depth_ppm:.0f} ppm, {rp}, "
-                     f"SNR {c.snr:.0f}, {c.n_transits:.0f} transits{js} — {c.novelty}{flag}")
+    lines = lead_lines(cands)
     best = cands.iloc[0]
     prio = "high" if s["clean_candidates"] else "default"
     notify(topic, f"🪐 Sector {a.sector}: {s['clean_candidates']} clean candidate(s)",

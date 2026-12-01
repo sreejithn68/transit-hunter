@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pipeline.merge_and_notify import lead_lines, mark_clean  # noqa: E402
 from pipeline.novelty import Novelty, deep_checks  # noqa: E402
 
 SERVICES = ("SIMBAD", "Gaia DR3", "VSX")
@@ -53,36 +54,39 @@ def main(folder: str):
             c.at[i, "binary_flags"] = " | ".join(flags)
             c.at[i, "unchecked"] = " | ".join(unc)
     c["deep_checked"] = True
-    warned = c["flags"].fillna("").astype(str).str.contains("warn:")
-    c["clean"] = (c.binary_flags.fillna("") == "") & ~warned
-    c = c.sort_values(["clean", "novelty", "snr"], ascending=[False, False, False])
-    c.to_csv(path, index=False)
+    refresh(folder, c)
+
+
+def refresh(folder: str, c: pd.DataFrame) -> pd.DataFrame:
+    """After candidates change: recompute `clean`, re-sort, and rewrite
+    candidates.csv, summary.json's clean count and the digest (header, lookup
+    note and top-candidate lines). Used by recheck and rescore."""
+    c = mark_clean(c)
+    c.to_csv(os.path.join(folder, "candidates.csv"), index=False)
 
     sp = os.path.join(folder, "summary.json")
-    s = json.load(open(sp))
+    with open(sp) as f:
+        s = json.load(f)
     s["clean_candidates"] = int(c.clean.sum())
-    json.dump(s, open(sp, "w"), indent=2)
+    with open(sp, "w") as f:
+        json.dump(s, f, indent=2)
 
     n_unc = int((c.unchecked.fillna("") != "").sum())
-    dp = os.path.join(folder, "digest.md")
-    if os.path.exists(dp):
-        lines = [l for l in open(dp).read().splitlines()
-                 if not l.startswith("⚠️ Live lookups") and not l.startswith("All live lookups")]
-        note = (f"⚠️ Live lookups still unanswered for {n_unc} candidate(s) — recheck before trusting 'clean'."
-                if n_unc else "All live lookups (SIMBAD, Gaia DR3, VSX) answered for every candidate.")
-        out, done = [], False
-        for l in lines:
-            if l.startswith("# "):
-                l = f"# 🪐 Sector {s['sector']}: {s['clean_candidates']} clean candidate(s)"
-            if l.startswith("Searched "):
-                l = l.split("**")[0] + f"**{s['clean_candidates']} clean**."
-                out += [l, note]
-                done = True
-                continue
-            out.append(l)
-        open(dp, "w").write("\n".join(out) + "\n")
+    note = (f"⚠️ Live lookups still unanswered for {n_unc} candidate(s) — recheck before "
+            "trusting 'clean'." if n_unc else
+            "All live lookups (SIMBAD, Gaia DR3, VSX) answered for every candidate.")
+    head = (f"Searched {s['stars_searched']:,} stars ({s['stars_failed']} failed). "
+            f"{s['strong_planet_like']} strong planet-like signals; "
+            f"{s['not_in_any_catalog']} not in any catalog; **{s['clean_candidates']} clean**.")
+    if s.get("catalogs_unavailable"):
+        head += (f"\n⚠️ Catalogs unavailable: {', '.join(s['catalogs_unavailable'])} — treat "
+                 "novelty as unconfirmed.")
+    with open(os.path.join(folder, "digest.md"), "w") as f:
+        f.write(f"# 🪐 Sector {s['sector']}: {s['clean_candidates']} clean candidate(s)\n\n"
+                f"{head}\n{note}\n\n" + "\n".join(lead_lines(c)) +
+                "\n\nLeads, not discoveries — review before reporting.\n")
     print(json.dumps(s, indent=2), f"\nstill unchecked: {n_unc}")
-
+    return c
 
 if __name__ == "__main__":
     main(sys.argv[1])

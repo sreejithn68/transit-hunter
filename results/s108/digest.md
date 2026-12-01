@@ -1,13 +1,12 @@
-# 🪐 Sector 108: 9 clean candidate(s)
+# 🪐 Sector 108: 7 clean candidate(s)
 
-Searched 10,798 stars (24 failed). 231 strong planet-like signals; 37 not in any catalog; **9 clean**.
-All live lookups (SIMBAD, Gaia DR3, VSX) answered for all 37 candidates (SIMBAD rechecked 1 Dec).
-Re-scored after the lookup and TESS-orbit fixes (commit f543d38).
+Searched 10,798 stars (24 failed). 231 strong planet-like signals; 37 not in any catalog; **7 clean**.
+All live lookups (SIMBAD, Gaia DR3, VSX) answered for every candidate.
 
-• **TIC 246930276** P=14.741 d, 530 ppm, 9.6 R⊕, SNR 13, 4.0 transits — uncatalogued
-• **TIC 121564843** P=0.818 d, 780 ppm, 5.9 R⊕, SNR 11, 115.0 transits — uncatalogued
-• **TIC 442956224** P=23.898 d, 112 ppm, 2.0 R⊕, SNR 11, 4.0 transits — uncatalogued
-• **TIC 139680530** P=32.317 d, 560 ppm, 5.7 R⊕, SNR 9, 3.0 transits — uncatalogued
-• **TIC 64072675** P=0.648 d, 205 ppm, 16.7 R⊕, SNR 9, 130.0 transits — uncatalogued
+• **TIC 290052260** P=9.724 d, 313 ppm, 1.6 R⊕, SNR 8, 4 transits, Judge 99% — uncatalogued
+• **TIC 44738976** P=2.527 d, 132 ppm, 1.9 R⊕, SNR 8, 22 transits, Judge 92% — uncatalogued
+• **TIC 63957607** P=8.568 d, 286 ppm, 3.2 R⊕, SNR 8, 8 transits, Judge 78% — uncatalogued
+• **TIC 246930276** P=14.741 d, 530 ppm, 9.6 R⊕, SNR 13, 4 transits, Judge 56% — uncatalogued
+• **TIC 64072675** P=0.648 d, 205 ppm, 16.7 R⊕, SNR 9, 130 transits, Judge 3% — uncatalogued
 
 Leads, not discoveries — review before reporting.
