@@ -1,13 +1,15 @@
 # 🪐 Transit Hunter
 
-Searches real NASA light curves for exoplanet transits — one star at a time in
-the web app, or every 2-minute TESS star in a sector with the automated pipeline.
+An automated search for new exoplanets in NASA TESS data. Every week a GitHub
+Actions pipeline searches each new TESS sector's ~10,000 two-minute stars for
+repeating dips, vets every signal against the classic false-positive checks,
+discards anything already catalogued anywhere, scores what's left with a learned
+"Judge", and publishes the leads.
 
-Enter a star and the app pulls its brightness measurements from the public
-[MAST archive](https://archive.stsci.edu) (Kepler / K2 / TESS), searches for
-repeating dips, vets each signal against the classic false-positive checks, and
-tells you whether the signal is already known — with the period, depth, implied
-planet size and folded plots you can eyeball.
+The web app is the window onto those results: **Leads** (home) lists the
+candidates, **The Judge** shows how the learned score is doing, and **Check a
+star** reruns the search by hand on any star (Kepler / K2 / TESS) — to inspect a
+lead, or check a star someone mentions.
 
 **Why it matters:** automated pipelines flag thousands of transit candidates, but
 many are false positives (mostly eclipsing binary stars). Fast, transparent
@@ -91,7 +93,7 @@ from everything so far and the new model **replaces the old one only if it ranks
 planets above impostors better on those unseen stars** (`models/history.csv`
 logs every attempt, `models/judge_report.json` the current model's scores and
 most important inputs). The score (0–100%) appears beside the checks in the app,
-the Sector Feed and the digest; it **never overrides a failed check**, and it
+the Leads page and the digest; it **never overrides a failed check**, and it
 can't spot impostors that only telescope follow-up can expose.
 
 The first training set comes from `.github/workflows/judge.yml`: a one-off run
@@ -128,8 +130,12 @@ backfill):
    Monday 10:00 UTC and writes a plain-English digest you can read in the Claude
    app. (Optional: set a `NTFY_TOPIC` secret for phone pushes via ntfy.sh.)
 
-The **📡 Sector Feed** page in the app lists every sector's candidates, with links
-to inspect each one in the main view (`?target=TIC …`) or on ExoFOP.
+The app's home page, **🪐 Leads**, lists every sector's candidates (filter by
+clean / size / Judge score; ★ marks a signal found again in another sector),
+each with an **Inspect** link that opens **🔭 Check a star** pre-filled and
+highlights the lead's signal. **🧑‍⚖️ The Judge** shows how the learned score
+is doing. *Check a star* also works on any star by hand — as a check, not the
+main search.
 
 Run it locally on a few stars:
 
