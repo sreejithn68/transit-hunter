@@ -1,0 +1,10 @@
+{
+  "sector": 106,
+  "stars_searched": 12996,
+  "stars_failed": 25,
+  "strong_signals": 2371,
+  "strong_planet_like": 192,
+  "not_in_any_catalog": 46,
+  "clean_candidates": 13,
+  "catalogs_unavailable": []
+}
