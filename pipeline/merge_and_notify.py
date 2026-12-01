@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pipeline.novelty import check, deep_checks, load_catalogs  # noqa: E402
 
 EXOFOP = "https://exofop.ipac.caltech.edu/tess/target.php?id={}"
-MAX_DEEP = 40
+MAX_DEEP = 150
 
 
 def notify(topic: str | None, title: str, body: str, priority: str = "default",

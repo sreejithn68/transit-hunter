@@ -1,7 +1,7 @@
-# 🪐 Sector 107: 19 clean candidate(s)
+# 🪐 Sector 107: 15 clean candidate(s)
 
-Searched 12,998 stars (28 failed). 228 strong planet-like signals; 58 not in any catalog; **19 clean**.
-⚠️ Live lookups that did not answer for 40 candidate(s): SIMBAD — recheck before trusting 'clean'.
+Searched 12,998 stars (28 failed). 228 strong planet-like signals; 58 not in any catalog; **15 clean**.
+All live lookups (SIMBAD, Gaia DR3, VSX) answered for every candidate.
 
 • **TIC 166713773** P=7.263 d, 31057 ppm, 5.1 R⊕, SNR 12, 5.0 transits — uncatalogued
 • **TIC 255752750** P=22.201 d, 782 ppm, 6.8 R⊕, SNR 12, 3.0 transits — uncatalogued
