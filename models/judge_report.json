@@ -1,0 +1,101 @@
+{
+  "trained_at": "2026-12-01T10:49:28Z",
+  "sklearn": "1.9.1",
+  "inputs": [
+    "period",
+    "duration_h",
+    "depth_ppm",
+    "snr",
+    "sde",
+    "n_transits",
+    "radius_earth",
+    "star_radius",
+    "teff",
+    "logg",
+    "tmag",
+    "n_sectors",
+    "f_odd_even_sigma",
+    "f_odd_even_rel",
+    "f_secondary_snr",
+    "f_secondary_ratio",
+    "f_harmonic_dll",
+    "f_half_depth_ratio",
+    "f_ingress_frac",
+    "f_rp_rjup",
+    "f_duration_ratio",
+    "f_twin_ratio",
+    "f_orbit_offset",
+    "f_gap_frac",
+    "f_centroid_offset",
+    "f_centroid_sigma",
+    "f_contamination",
+    "f_n_fail",
+    "f_n_warn"
+  ],
+  "n_train": 1561,
+  "n_test": 523,
+  "train_planets": 864,
+  "train_impostors": 697,
+  "test_planets": 272,
+  "test_impostors": 251,
+  "test": {
+    "n": 523,
+    "planets": 272,
+    "roc_auc": 0.9542272088118116,
+    "avg_precision": 0.9574459270454081,
+    "precision_at_50": 0.8754448398576512,
+    "recall_at_50": 0.9044117647058824,
+    "rules_precision": 0.7394366197183099,
+    "rules_recall": 0.7720588235294118
+  },
+  "replaced": null,
+  "top_inputs": [
+    [
+      "star temperature",
+      0.028
+    ],
+    [
+      "duration vs. longest possible",
+      0.0242
+    ],
+    [
+      "V-shape (ingress fraction)",
+      0.0191
+    ],
+    [
+      "star brightness",
+      0.0091
+    ],
+    [
+      "matching second dip",
+      0.0091
+    ],
+    [
+      "implied size",
+      0.0089
+    ],
+    [
+      "checks failed",
+      0.008
+    ],
+    [
+      "light from neighbours",
+      0.0077
+    ],
+    [
+      "image shift (\u03c3)",
+      0.0069
+    ],
+    [
+      "orbit length",
+      0.0062
+    ]
+  ],
+  "label_sources": {
+    "TOI FP": 931,
+    "TOI CP": 604,
+    "TOI KP": 519,
+    "TOI FA": 17,
+    "NASA confirmed": 13
+  }
+}
