@@ -1,3 +1,4 @@
 at,decision,train_planets,train_impostors,test_planets,test_impostors,new_avg_precision,new_roc_auc,old_avg_precision
 2026-12-01T10:49:28Z,published new model,864,697,272,251,0.9574,0.9542,
 2026-12-01T12:15:37Z,kept the published model (new one was not better on unseen stars),878,697,276,251,0.9517,0.9494,0.9575
+2026-12-07T19:16:35Z,published new model,896,700,282,254,0.9614,0.9546,0.957
